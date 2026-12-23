@@ -7,15 +7,17 @@ import math
 import re
 from collections import defaultdict
 from pathlib import Path
-from statistics import mean, stdev
+from statistics import mean, median, quantiles, stdev
 
 from surfrelay.checkpoints import MODELS, SEEDS, WEIGHTS, verified_weight
-from surfrelay.metrics import RAIN_FRAME, SIZES, WEATHER, frame_ids, summarize
+from surfrelay.metrics import RAIN_FRAME, SIZES, WEATHER, exclusions, frame_ids, summarize
 
 RESULTS = Path(__file__).resolve().parent / "results"
 
 
 def check_weights():
+    for seed in SEEDS:
+        verified_weight(WEIGHTS / "ablations" / f"surfrelay-f-no-tail-{seed}.pth")
     for model in MODELS:
         for seed in SEEDS:
             verified_weight(WEIGHTS / f"{model}-{seed}.pth")
@@ -43,16 +45,30 @@ def load_archive():
     return groups
 
 
-def common_mask(rows, exclusion):
-    # Only the far-depth totals change. An invalid label contributed no finite error.
-    base = rows[RAIN_FRAME]
-    updated = dict(
-        base,
-        far_pixels=int(base["far_pixels"]) - 1,
-        far_invalid=int(base["far_invalid"]) - int(exclusion["far_invalid"]),
-        far_error_m=float(base["far_error_m"]) - float(exclusion["far_error_m"]),
-    )
-    return {**rows, RAIN_FRAME: updated}
+def add_common_masks(groups, split, filename):
+    # The exclusion files store sums by frame, never individual ground truth disparities.
+    mask = exclusions(split)
+    expected = {(m, s, f) for m in MODELS for s in SEEDS for f in mask}
+    for model in MODELS:
+        for seed in SEEDS:
+            groups[model, seed, split + " common"] = groups[model, seed, split].copy()
+    with (RESULTS / filename).open(encoding="ascii", newline="") as f:
+        for exclusion in csv.DictReader(f):
+            model, seed = exclusion["model"].lower(), int(exclusion["seed"])
+            frame = exclusion.get("frame", RAIN_FRAME)
+            expected.remove((model, seed, frame))
+            base = groups[model, seed, split][frame]
+            count = int(exclusion.get("far_pixels", 1))
+            if count != len(mask[frame]):
+                raise ValueError(f"Wrong number of exclusions in {frame}")
+            groups[model, seed, split + " common"][frame] = dict(
+                base,
+                far_pixels=int(base["far_pixels"]) - count,
+                far_invalid=int(base["far_invalid"]) - int(exclusion.get("far_invalid", 0)),
+                far_error_m=float(base["far_error_m"]) - float(exclusion["far_error_m"]),
+            )
+    if expected:
+        raise ValueError(f"Incomplete {split} exclusions")
 
 
 def aggregate(groups):
@@ -69,15 +85,17 @@ def aggregate(groups):
                 sequences[WEATHER[seq] if split == "Weather2000" else seq].append(row)
             for name, subset in sequences.items():
                 scores[model, seed, name] = summarize(subset, split)
-    with (RESULTS / "weather-exclusion.csv").open(encoding="ascii", newline="") as f:
-        for exclusion in csv.DictReader(f):
-            model, seed = exclusion["model"].lower(), int(exclusion["seed"])
-            rows = common_mask(groups[model, seed, "Weather2000"], exclusion)
-            groups[model, seed, "Weather2000 common"] = rows
+    add_common_masks(groups, "Weather2000", "weather-exclusion.csv")
+    add_common_masks(groups, "Test7751", "test7751-exclusion.csv")
+    for model in MODELS:
+        for seed in SEEDS:
+            rows = groups[model, seed, "Weather2000 common"]
             rainy = [row for frame, row in rows.items() if frame.startswith(RAIN_FRAME[:19])]
             for name, subset in (("Weather2000 common", rows.values()), ("rainy common", rainy)):
                 metric = "40-80 m MAE (m)"
                 scores[model, seed, name] = {metric: summarize(subset, "Weather2000")[metric]}
+            test = groups[model, seed, "Test7751 common"].values()
+            scores[model, seed, "Test7751 common"] = {metric: summarize(test, "Test7751")[metric]}
     return scores
 
 
@@ -130,6 +148,89 @@ def check_predictions(path, groups):
     return sum(map(len, seen.values()))
 
 
+def table(name):
+    with (RESULTS / name).open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def check_timing():
+    timings = defaultdict(dict)
+    ids = set(frame_ids("Dev24"))
+    for row in table("rtx4090-aligned-requests.csv"):
+        key = row["model"], row["mode"]
+        sample = row["frame"], int(row["repeat"])
+        if sample in timings[key] or int(row["seed"]) != SEEDS[0]:
+            raise ValueError(f"Duplicate or unexpected timing record: {key} {sample}")
+        timings[key][sample] = float(row["ms"])
+    expected = {(frame, rep) for frame in ids for rep in range(5)}
+    if len(timings) != 14 or any(set(values) != expected for values in timings.values()):
+        raise ValueError("Incomplete aligned timing samples")
+
+    independent = {r["Model"]: r for r in table("rtx4090.csv")}
+    jetson = {r["Model"]: r for r in table("jetson.csv")}
+    rows = table("table-4-runtime.csv")
+    if len({r["model"] for r in rows}) != 10:
+        raise ValueError("Expected 10 Table IV systems")
+    for row in rows:
+        name = row["model"]
+        board = jetson[name.removesuffix(" LRC").removesuffix(" GT")]
+        for mode in ("eager", "graph"):
+            samples = timings.get((name, mode))
+            for q in [50] if mode == "eager" else [50, 95]:
+                field = f"{mode.title()} p{q} ms"
+                if samples:
+                    # Inclusive interpolation matches the default numpy.percentile definition.
+                    value = quantiles(samples.values(), n=100, method="inclusive")[q - 1]
+                else:
+                    value = float(independent[name][field])
+                if f"{value:.3f}" != row[f"rtx_{mode}_p{q}_ms"]:
+                    raise ValueError(f"RTX timing mismatch: {name} {field}")
+                board_value = board[field]
+                if board_value != "OOM":
+                    board_value = f"{float(board_value):.2f}"
+                if board_value != row[f"jetson_{mode}_p{q}_ms"]:
+                    raise ValueError(f"Jetson timing mismatch: {name} {field}")
+    field_times = defaultdict(list)
+    for sample in table("road-requests.csv"):
+        field_times[sample["frame"], sample["model"]].append(float(sample["ms"]))
+    for row in table("road-scenes.csv"):
+        values = field_times.pop((row["frame"], row["model"]))
+        agreement = 100 * int(row["within_1px_count"]) / int(row["sift_pairs"])
+        if (
+            len(values) != 5
+            or not matches(median(values), row["graph_p50_ms"])
+            or not matches(agreement, row["within_1px_pct"])
+        ):
+            raise ValueError(f"Field measurement mismatch: {row['frame']} {row['model']}")
+    if field_times:
+        raise ValueError("Unmatched road request samples")
+
+
+def check_paired(groups):
+    rows = {r["frame"]: r for r in table("kitti48-by-frame.csv")}
+    if rows.keys() != set(frame_ids("KITTI48")):
+        raise ValueError("Expected all 48 confirmation frames")
+    for key, num, den, scale, expected in (
+        ("d1_pct", "d1_bad", "pixels", 100, 43),
+        ("far_mae_m", "far_error_m", "far_pixels", 1, 48),
+    ):
+        wins = 0
+        for frame, row in rows.items():
+            values = []
+            for model, prefix in zip(MODELS, ("main", "f"), strict=True):
+                records = (groups[model, seed, "KITTI48"][frame] for seed in SEEDS)
+                value = mean(scale * float(r[num]) / int(r[den]) for r in records)
+                if not matches(value, row[prefix + "_" + key]):
+                    raise ValueError(f"Frame mismatch: {frame} {model} {key}")
+                values.append(value)
+            delta = values[1] - values[0]
+            if not matches(delta, row["delta_" + key]):
+                raise ValueError(f"Incorrect paired difference: {frame} {key}")
+            wins += delta < 0
+        if wins != expected:
+            raise ValueError(f"Unexpected KITTI48 win count: {key} {wins}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--predictions", nargs="+", type=Path, default=[], help="Evaluation CSVs")
@@ -138,7 +239,12 @@ def main():
     groups = load_archive()
     total = sum(map(len, groups.values()))
     scores = check_scores(aggregate(groups))
-    print(f"Verified 6 checkpoints, 2 ONNX exports, {total:,} frame records, {scores} metric rows")
+    check_timing()
+    check_paired(groups)
+    print(
+        f"Verified 6 checkpoints, 3 controls, 2 ONNX exports, {total:,} frame records, {scores} metric rows"
+    )
+    print("Checked Table IV latencies, road scene summaries and KITTI48 paired differences")
     for path in args.predictions:
         print(f"Matched {check_predictions(path, groups)} frame records in {path}")
 

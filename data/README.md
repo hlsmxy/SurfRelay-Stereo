@@ -59,4 +59,7 @@ python evaluate.py --split Weather2000 --model surfrelay-f --backend graph \
   --calibration datasets/weather/calibration --output outputs/weather-f.csv
 ```
 
-Add `--common-mask` only for the Weather2000 common far-depth comparison. It excludes the same pixel (zero-based y=123, x=873) on frame `2018-08-17-09-45-58_2018-08-17-10-29-40-145` for every model and seed. D1 and EPE always use the original labels. See [metric definitions](../results/README.md#metrics).
+Add `--common-mask` for the archived far-depth comparisons. D1 and EPE always use the original labels. Without this flag, far MAE uses full support and is undefined if any far prediction is nonpositive.
+
+- Weather2000 excludes one pixel (zero-based y=123, x=873) on frame `2018-08-17-09-45-58_2018-08-17-10-29-40-145` for every seed and both models.
+- Test7751 excludes [1,432 pixels on 217 frames](test7751-exclusions.csv) from the archived IGEV-RT comparison. The file contains only frame IDs and zero-based coordinates. See [depth support](../results/README.md#depth-support) for the difference from the printed Table III.

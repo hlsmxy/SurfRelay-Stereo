@@ -1,0 +1,18 @@
+group,method,kitti2015_d1_bg_pct,kitti2015_d1_fg_pct,kitti2015_d1_all_pct,kitti2012_out3_noc_pct,kitti2012_out3_all_pct,reported_ms
+3D or iterative,PSMNet,1.86,4.62,2.32,1.49,1.89,410
+3D or iterative,GwcNet,1.74,3.93,2.11,1.32,1.70,320
+3D or iterative,CFNet,1.54,3.56,1.88,1.23,1.58,180
+3D or iterative,IGEV-Stereo,1.38,2.67,1.59,1.12,1.44,180
+3D or iterative,Selective-IGEV,1.33,2.61,1.55,1.07,1.38,240
+3D or iterative,DiffuVolume,1.35,2.51,1.54,,,360
+3D or iterative,MoCha-Stereo,1.36,2.43,1.53,1.06,1.36,340
+3D or iterative,IGEV++,1.31,2.54,1.51,1.04,1.36,280
+Efficient,AANet,1.99,5.39,2.55,1.91,2.42,62
+Efficient,LightStereo-S,2.00,3.80,2.30,1.88,2.34,10
+Efficient,LightStereo-M,1.81,3.22,2.04,1.56,1.91,20
+Efficient,AANet+,1.65,3.96,2.03,1.55,2.04,60
+Efficient,Fast-ACVNet+,1.70,3.53,2.01,1.45,1.85,50
+Efficient,HITNet,1.74,3.20,1.98,1.41,1.89,20
+Efficient,LightStereo-L,1.78,2.64,1.93,1.55,1.87,30
+Efficient,Lite Any Stereo,1.36,3.45,1.71,1.09,1.49,20
+Efficient,LAS2-M,1.33,3.00,1.61,1.13,1.51,8

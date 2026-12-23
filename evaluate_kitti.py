@@ -62,6 +62,11 @@ def score_frame(root, frame, stereo2012, predict):
     dirs = ("image_0", "image_1") if stereo2012 else ("image_2", "image_3")
     with Image.open(root / dirs[0] / name) as a, Image.open(root / dirs[1] / name) as b:
         pred = predict(np.asarray(a.convert("RGB")), np.asarray(b.convert("RGB")))
+    return score_prediction(root, frame, stereo2012, pred)
+
+
+def score_prediction(root, frame, stereo2012, pred):
+    name = frame + "_10.png"
     if stereo2012:
         counts = measure(pred, read_disparity(root / "disp_occ" / name))
     else:

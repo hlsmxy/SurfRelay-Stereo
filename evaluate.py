@@ -9,7 +9,7 @@ from statistics import mean
 import numpy as np
 from PIL import Image
 
-from surfrelay.metrics import RAIN_FRAME, RAIN_YX, frame_ids, summarize, write_rows
+from surfrelay.metrics import exclusions, frame_ids, summarize, write_rows
 from surfrelay.model import SEEDS, add_model_arguments, load_predictor
 
 
@@ -57,9 +57,10 @@ def measure(prediction, gt, fb, *, excluded_yx=None):
     depth = fb / truth
     far = (depth >= 40) & (depth <= 80)
     if excluded_yx is not None:
-        index = np.ravel_multi_index(excluded_yx, gt.shape)
-        pos = np.count_nonzero(valid.ravel()[:index])
-        if not valid[excluded_yx] or not far[pos]:
+        coords = np.asarray(excluded_yx).reshape(-1, 2).T
+        index = np.ravel_multi_index(coords, gt.shape)
+        pos = np.searchsorted(np.flatnonzero(valid), index)
+        if not valid[tuple(coords)].all() or not far[pos].all():
             raise ValueError("Common-mask pixel must be a valid far label")
         far[pos] = False
     supported = far & (pred > 0)
@@ -74,7 +75,7 @@ def measure(prediction, gt, fb, *, excluded_yx=None):
     )
 
 
-def evaluate(predict, left, right, disparity, calibrations, *, common_mask=False):
+def evaluate(predict, left, right, disparity, calibrations, *, mask):
     rows = []
     for frame in sorted(left):
         with Image.open(left[frame]) as a, Image.open(right[frame]) as b:
@@ -87,8 +88,7 @@ def evaluate(predict, left, right, disparity, calibrations, *, common_mask=False
         fb, size = calibration(calibrations / (frame.split("_", 1)[0] + ".txt"))
         if size != (gt.shape[1], gt.shape[0]):
             raise ValueError(f"Calibration dimensions differ for {frame}")
-        excluded = RAIN_YX if common_mask and frame == RAIN_FRAME else None
-        counts = measure(prediction, gt, fb, excluded_yx=excluded)
+        counts = measure(prediction, gt, fb, excluded_yx=mask.get(frame))
         digest = hashlib.sha256(prediction.tobytes()).hexdigest()
         rows.append(dict(frame=frame, prediction_sha256=digest, **counts))
     return rows
@@ -100,12 +100,14 @@ def main():
         parser.add_argument(f"--{name}", type=Path, nargs="+", required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--split", choices=("Test7751", "Weather2000"))
-    parser.add_argument("--common-mask", action="store_true", help="Weather2000 far depth only")
+    parser.add_argument(
+        "--common-mask", action="store_true", help="Apply the archived far-depth exclusions"
+    )
     parser.add_argument("--output", type=Path, help="Optional per-frame CSV")
     add_model_arguments(parser, all_seeds=True)
     args = parser.parse_args()
-    if args.common_mask and args.split != "Weather2000":
-        parser.error("--common-mask requires --split Weather2000")
+    if args.common_mask and not args.split:
+        parser.error("--common-mask requires a named --split")
     if args.output and args.output.suffix.lower() != ".csv":
         parser.error("--output must end in .csv")
     rgb = {".png", ".jpg", ".jpeg"}
@@ -121,15 +123,14 @@ def main():
     elif left.keys() != right.keys() or left.keys() != disparity.keys():
         raise ValueError("Left, right and disparity frame IDs must match")
     split = (args.split or "Custom") + (" common" if args.common_mask else "")
+    mask = exclusions(args.split) if args.common_mask else {}
     results, rows = [], []
     print(f"{args.model} {args.target} {args.backend}: {len(left)} stereo pairs", flush=True)
     for seed in SEEDS if args.seed is None else (args.seed,):
         predict = load_predictor(
             args.las2_source, seed, args.target, model=args.model, backend=args.backend
         )
-        frames = evaluate(
-            predict, left, right, disparity, args.calibration, common_mask=args.common_mask
-        )
+        frames = evaluate(predict, left, right, disparity, args.calibration, mask=mask)
         del predict
         scores = summarize(frames, args.split or "Test7751")
         if scores["D1 (%)"] is None or not any(r["far_pixels"] for r in frames):

@@ -1,0 +1,21 @@
+block,configuration,split,d1_pct,fg_d1_pct,edge_d1_pct,far_m
+base,Wide LAS2-M LRC,Dev24,1.577,1.163,,3.525
+base,Narrow aggregation only,Dev24,1.631,,,3.571
+base,Shallow right branch only,Dev24,1.603,,,3.467
+base,Asymmetric backbone (both),Dev24,1.618,0.934,,3.512
+base,No metric-depth loss,Dev24,1.580,,,3.530
+base,Full-schedule depth loss,Dev24,1.614,,,3.321
+base,Late depth loss (adopted),Dev24,1.586,,,3.368
+base,Intermediate readout w/o LUT,Dev24,,,,3.204
+base,With Frozen LUT,Dev24,1.528,,,3.138
+base,With 3-checkpoint weight avg. (shared),Dev24,1.512,,,3.158
+target,Absolute teacher T,Train128 withheld,0.465,,9.544,1.482
+target,Nearest sparse label,Train128 withheld,0.536,,12.525,1.491
+target,Weighted abs. (clipped),Train128 withheld,0.376,,8.434,1.228
+target,Surface residual relay Y,Train128 withheld,0.366,,8.271,1.124
+student,Frozen + Abs.,Dev24,1.505,,,3.021
+student,Frozen + Abs.,KITTI48,2.300,,,3.031
+student,Frozen + Relay (SurfRelay),Dev24,1.502,,,3.036
+student,Frozen + Relay (SurfRelay),KITTI48,2.297,,,3.036
+student,Joint + Relay,Dev24,1.593,,,2.853
+student,Joint + Relay,KITTI48,2.321,,,2.913

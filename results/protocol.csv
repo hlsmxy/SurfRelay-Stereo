@@ -5,10 +5,14 @@ Selection,Dev24 selected model designs over multiple rounds without selection co
 Depth,KITTI historical counts cap depth at 1000 m and substitute invalid depth. DrivingStereo full-support depth is unclipped and undefined if any far prediction is invalid.
 Weather common mask,"20334513 far pixels, excluding the same rainy pixel across SurfRelay, SurfRelay-F and the absolute-target control. Full support has 20334514 pixels."
 Pretraining,LAS2 Stage 3 used DrivingStereo. Its frame list is unavailable. Test7751 pretraining overlap is unresolved. This is fixed-weight transfer.
-RTX 4090 sessions,CPU RGB8 to CPU FP32 disparity. Independent sessions differ in optimization. Interleaved main/F uses 432 requests per arm. Independent sessions use 120.
+Test7751 support,"The archived three-seed IGEV-RT comparison removes 1432 labels in 217 frames, leaving 79800485. This is a separate diagnostic from the full-support archive."
+Table IV RTX 4090,"120 batch-one requests per model and mode on Dev24. The six aligned 2D systems use fused execution and split transfers. Four other systems retain independent measurements. FPS is 1000 / Graph p50 ms."
+Historical RTX 4090 sessions,Independent sessions differ in optimization. Interleaved main/F uses 432 requests per arm. Neither is the aligned 2D session in Table IV.
 Jetson,"Orin Nano 10 W, 3310 MiB shared RAM, no swap, 384x1248 B1 FP16 autocast. One KITTI pair 000005_10, 5 warmups+20 requests per backend, 320 requests total. FPS=1000/mean ms."
 Jetson OOM,"IGEV++ and DiffuVolume crossed a 256 MiB free-RAM guard. No driver allocation failure, OS OOM kill, or CPU fallback timing is recorded."
 Jetson accuracy,D1/EPE are functional checks on one frame with 92921 labels. They are separate from dataset accuracy and RTX 4090 timing.
 Kernel accuracy,Eager and CUDA Graph outputs match bitwise on both input orders for each successful Jetson model. FP16 differs from ONNX FP32.
 Inference budget,"IGEV-RT retains 8 updates / range 192, IGEV++ 32/768, and DiffuVolume 5 DDIM steps. Optimization effort varies by architecture."
 Hi3403,"Historical OM experiment on 24 KITTI training pairs, 18 overlapping Train128. These results are kept separate from Jetson and held-out accuracy."
+Table V,"Separate module sweeps; compare within the same block and split. The defocus test applies a 5x5 Gaussian with sigma 1.2 to both views."
+Field data,"377 eligible frames and 59517 deduplicated SIFT matches. Figure 7 uses frames 303, 530 and 618 and five timed requests per system and scene. Sparse agreement is not dense ground truth."

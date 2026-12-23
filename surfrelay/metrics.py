@@ -1,6 +1,7 @@
 """Aggregate native-grid per-frame measurements from the evaluation or the CSV archive."""
 
 import csv
+from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
@@ -13,6 +14,27 @@ WEATHER = {
     "2018-10-25-07-37-26": "foggy",
     "2018-08-17-09-45-58": "rainy",
 }
+
+
+def exclusions(split):
+    """Fixed far-depth exclusions, not masks inferred from a requested model's output."""
+    if split == "Weather2000":
+        return {RAIN_FRAME: [RAIN_YX]}
+    if split != "Test7751":
+        raise ValueError(f"No common-depth mask for {split}")
+    path = Path(__file__).resolve().parents[1] / "data/test7751-exclusions.csv"
+    points = defaultdict(list)
+    with path.open(encoding="ascii", newline="") as f:
+        for row in csv.DictReader(f):
+            points[row["frame"]].append((int(row["y"]), int(row["x"])))
+    if (
+        len(points) != 217
+        or sum(map(len, points.values())) != 1432
+        or any(len(set(x)) != len(x) for x in points.values())
+        or not points.keys() <= set(frame_ids(split))
+    ):
+        raise ValueError("Invalid Test7751 common-depth mask")
+    return dict(points)
 
 
 def frame_ids(split):

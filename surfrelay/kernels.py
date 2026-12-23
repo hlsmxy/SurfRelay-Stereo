@@ -296,12 +296,16 @@ def _input(
 
 
 def native_input(network, pixels):
+    views = pixels.shape[0]
     height, width = pixels.shape[1:3]
     hp, wp = triton.cdiv(height, 32) * 32, triton.cdiv(width, 32) * 32
     images = torch.empty(
-        (2, 3, hp, wp), device=pixels.device, dtype=torch.float16, memory_format=torch.channels_last
+        (views, 3, hp, wp),
+        device=pixels.device,
+        dtype=torch.float16,
+        memory_format=torch.channels_last,
     )
-    _input[(triton.cdiv(hp * wp * 3, 512), 2)](
+    _input[(triton.cdiv(hp * wp * 3, 512), views)](
         pixels,
         images,
         network.base.image_mean,
