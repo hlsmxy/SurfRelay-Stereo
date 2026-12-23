@@ -1,0 +1,6 @@
+﻿Paper model,Archived ID,Role,Deployment
+SurfRelay,surface768 / surfrelay-stereo,Main model,"One backbone, readout, plane decoder and LUT"
+SurfRelay-F,focaltail,Accuracy extension,"Adapted backbone/readout, shared focus filtering, local correction and neighbor propagation"
+Absolute target,absolute768,Matched supervision control,"Same frozen backbone as main, absolute teacher targets"
+F without tail loss,isofocal,Tail-loss control,"Same F pipeline, crop schedule, teacher and refinement, without focal tail loss"
+Tail6 LRC,tail6-lrc,Architecture baseline,LAS2-derived compact network retaining width in last six blocks

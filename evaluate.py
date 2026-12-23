@@ -1,26 +1,34 @@
-"""Evaluate D1 and 40–80 m depth MAE on DrivingStereo half-resolution test images."""
+"""Evaluate the original half-resolution DrivingStereo images without resizing."""
 
 import argparse
+import hashlib
+from functools import cache
 from pathlib import Path
-from functools import lru_cache
+from statistics import mean
 
 import numpy as np
 from PIL import Image
 
+from surfrelay.metrics import RAIN_FRAME, RAIN_YX, frame_ids, summarize, write_rows
+from surfrelay.model import SEEDS, add_model_arguments, load_predictor
 
-def image_index(root, extensions):
+
+def image_index(roots, extensions):
     files = {}
-    for path in root.rglob("*"):
-        if path.suffix.lower() in extensions and path.is_file():
-            if path.stem in files:
-                raise ValueError(f"Duplicate frame {path.stem} under {root}")
-            files[path.stem] = path
+    for root in roots:
+        if not root.is_dir():
+            raise ValueError(f"Not a directory: {root}")
+        for path in root.rglob("*"):
+            if path.suffix.lower() in extensions and path.is_file():
+                if path.stem in files:
+                    raise ValueError(f"Duplicate frame {path.stem} under {root}")
+                files[path.stem] = path
     if not files:
-        raise ValueError(f"No images under {root}")
+        raise ValueError(f"No images under {roots}")
     return files
 
 
-@lru_cache(maxsize=None)
+@cache
 def calibration(path):
     fields = {}
     needed = {"P_rect_101", "P_rect_103", "T_101", "T_103", "S_rect_101"}
@@ -39,24 +47,35 @@ def calibration(path):
     return fb, tuple(fields["S_rect_101"].astype(int))
 
 
-def frame_counts(prediction, gt, fb):
+def measure(prediction, gt, fb, *, excluded_yx=None):
     if prediction.shape != gt.shape or not np.isfinite(prediction).all():
         raise ValueError("Expected finite disparities on the ground-truth image grid")
     valid = np.isfinite(gt) & (gt > 0)
     truth = gt[valid].astype(np.float64)
     pred = prediction[valid].astype(np.float64)
     error = np.abs(pred - truth)
-    outliers = np.count_nonzero((error > 3) & (error > 0.05 * truth))
     depth = fb / truth
     far = (depth >= 40) & (depth <= 80)
+    if excluded_yx is not None:
+        index = np.ravel_multi_index(excluded_yx, gt.shape)
+        pos = np.count_nonzero(valid.ravel()[:index])
+        if not valid[excluded_yx] or not far[pos]:
+            raise ValueError("Common-mask pixel must be a valid far label")
+        far[pos] = False
     supported = far & (pred > 0)
-    depth_error = np.abs(fb / pred[supported] - depth[supported]).sum()
-    return truth.size, outliers, far.sum(), (far & ~supported).sum(), depth_error
+    return dict(
+        pixels=truth.size,
+        d1_bad=int(((error > 3) & (error > 0.05 * truth)).sum()),
+        abs_error_px=error.sum(),
+        out3_bad=int((error > 3).sum()),
+        far_pixels=int(far.sum()),
+        far_invalid=int((far & ~supported).sum()),
+        far_error_m=np.abs(fb / pred[supported] - depth[supported]).sum(),
+    )
 
 
-def evaluate(predict, left, right, disparity, calibrations):
-    pixels = outliers = far_pixels = invalid_far = 0
-    error_sum = 0.0
+def evaluate(predict, left, right, disparity, calibrations, *, common_mask=False):
+    rows = []
     for frame in sorted(left):
         with Image.open(left[frame]) as a, Image.open(right[frame]) as b:
             prediction = predict(np.asarray(a.convert("RGB")), np.asarray(b.convert("RGB")))
@@ -68,45 +87,66 @@ def evaluate(predict, left, right, disparity, calibrations):
         fb, size = calibration(calibrations / (frame.split("_", 1)[0] + ".txt"))
         if size != (gt.shape[1], gt.shape[0]):
             raise ValueError(f"Calibration dimensions differ for {frame}")
-        count, bad, far, invalid, total_error = frame_counts(prediction, gt, fb)
-        pixels += count
-        outliers += bad
-        far_pixels += far
-        invalid_far += invalid
-        error_sum += total_error
-    if not pixels or not far_pixels:
-        raise ValueError("No labels for one or both requested metrics")
-    far_mae = np.nan if invalid_far else error_sum / far_pixels
-    return 100.0 * outliers / pixels, far_mae, invalid_far
+        excluded = RAIN_YX if common_mask and frame == RAIN_FRAME else None
+        counts = measure(prediction, gt, fb, excluded_yx=excluded)
+        digest = hashlib.sha256(prediction.tobytes()).hexdigest()
+        rows.append(dict(frame=frame, prediction_sha256=digest, **counts))
+    return rows
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("left", "right", "disparity", "calibration"):
-        parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--las2-source", type=Path, default=Path("LiteAnyStereo"))
-    parser.add_argument("--target", choices=("residual", "absolute"), default="residual")
-    parser.add_argument("--seed", type=int, choices=(20261027, 20261028, 20261029))
+    for name in ("left", "right", "disparity"):
+        parser.add_argument(f"--{name}", type=Path, nargs="+", required=True)
+    parser.add_argument("--calibration", type=Path, required=True)
+    parser.add_argument("--split", choices=("Test7751", "Weather2000"))
+    parser.add_argument("--common-mask", action="store_true", help="Weather2000 far depth only")
+    parser.add_argument("--output", type=Path, help="Optional per-frame CSV")
+    add_model_arguments(parser, all_seeds=True)
     args = parser.parse_args()
+    if args.common_mask and args.split != "Weather2000":
+        parser.error("--common-mask requires --split Weather2000")
+    if args.output and args.output.suffix.lower() != ".csv":
+        parser.error("--output must end in .csv")
     rgb = {".png", ".jpg", ".jpeg"}
     left = image_index(args.left, rgb)
     right = image_index(args.right, rgb)
     disparity = image_index(args.disparity, {".png"})
-    if left.keys() != right.keys() or left.keys() != disparity.keys():
+    if args.split:
+        ids = frame_ids(args.split)
+        missing = set(ids) - (left.keys() & right.keys() & disparity.keys())
+        if missing:
+            raise ValueError(f"{len(missing)} incomplete pairs, starting with {min(missing)}")
+        left = {frame: left[frame] for frame in ids}
+    elif left.keys() != right.keys() or left.keys() != disparity.keys():
         raise ValueError("Left, right and disparity frame IDs must match")
-    from surfrelay.model import SEEDS, load_predictor
-
-    results = []
-    print(f"{len(left)} stereo pairs", flush=True)
-    for seed in (SEEDS if args.seed is None else (args.seed,)):
-        predict = load_predictor(args.las2_source, seed, args.target)
-        d1, mae, invalid = evaluate(predict, left, right, disparity, args.calibration)
-        print(f"{seed}  D1 {d1:.6f}%  40–80 m MAE {mae:.6f} m  invalid far pixels {invalid}", flush=True)
-        results.append((d1, mae))
+    split = (args.split or "Custom") + (" common" if args.common_mask else "")
+    results, rows = [], []
+    print(f"{args.model} {args.target} {args.backend}: {len(left)} stereo pairs", flush=True)
+    for seed in SEEDS if args.seed is None else (args.seed,):
+        predict = load_predictor(
+            args.las2_source, seed, args.target, model=args.model, backend=args.backend
+        )
+        frames = evaluate(
+            predict, left, right, disparity, args.calibration, common_mask=args.common_mask
+        )
         del predict
+        scores = summarize(frames, args.split or "Test7751")
+        if scores["D1 (%)"] is None or not any(r["far_pixels"] for r in frames):
+            raise ValueError("Missing disparity or far depth labels")
+        print(split, seed, scores, flush=True)
+        results.append(scores)
+        if args.output:
+            rows.extend(
+                dict(model=args.model, target=args.target, seed=seed, split=split, **r)
+                for r in frames
+            )
     if len(results) > 1:
-        d1, mae = np.mean(results, axis=0)
-        print(f"Mean  D1 {d1:.3f}%  40–80 m MAE {mae:.3f} m")
+        for key in results[0]:
+            values = [s[key] for s in results]
+            print(f"Mean {key}: {mean(values) if None not in values else 'Undefined'}")
+    if args.output:
+        write_rows(args.output, rows)
 
 
 if __name__ == "__main__":

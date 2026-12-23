@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.pth binary
+*.onnx binary
+*.png binary
+*.gz binary

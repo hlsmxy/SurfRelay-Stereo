@@ -1,10 +1,8 @@
 """CUDA kernels for native-grid stereo matching, plane decoding and disparity lookup."""
 
-
 import torch
 import triton
 import triton.language as tl
-
 
 GROUPS = 4
 OFFSETS = 7

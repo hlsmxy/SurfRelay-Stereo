@@ -2,3 +2,8 @@ __pycache__/
 .venv/
 LiteAnyStereo/
 *.npy
+.pytest_cache/
+.ruff_cache/
+datasets/
+outputs/
+.env

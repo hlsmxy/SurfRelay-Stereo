@@ -5,7 +5,13 @@ from torch import nn
 from torch.nn import functional
 
 from .kernels import (
-    correlation, local_band, native_input, other_claims, plane_decode, rgb_phases, tile_photo,
+    correlation,
+    local_band,
+    native_input,
+    other_claims,
+    plane_decode,
+    rgb_phases,
+    tile_photo,
 )
 
 PARAMETERS = 3 + 16 + 9 * 16

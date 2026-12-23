@@ -1,0 +1,14 @@
+﻿Item,Setting
+Dataset split,KITTI 2015 Train128 / Dev24 / KITTI48. FullVal72 includes Dev24.
+Statistics,"Pixel pooled per seed, then mean and sample SD across seeds 20261027/28/29. Differently trained seeds remain paired by image."
+Selection,Dev24 selected model designs over multiple rounds without selection correction. KITTI48 and DrivingStereo are fixed-weight retrospective evaluations.
+Depth,KITTI historical counts cap depth at 1000 m and substitute invalid depth. DrivingStereo full-support depth is unclipped and undefined if any far prediction is invalid.
+Weather common mask,"20334513 far pixels, excluding the same rainy pixel across SurfRelay, SurfRelay-F and the absolute-target control. Full support has 20334514 pixels."
+Pretraining,LAS2 Stage 3 used DrivingStereo. Its frame list is unavailable. Test7751 pretraining overlap is unresolved. This is fixed-weight transfer.
+RTX 4090 sessions,CPU RGB8 to CPU FP32 disparity. Independent sessions differ in optimization. Interleaved main/F uses 432 requests per arm. Independent sessions use 120.
+Jetson,"Orin Nano 10 W, 3310 MiB shared RAM, no swap, 384x1248 B1 FP16 autocast. One KITTI pair 000005_10, 5 warmups+20 requests per backend, 320 requests total. FPS=1000/mean ms."
+Jetson OOM,"IGEV++ and DiffuVolume crossed a 256 MiB free-RAM guard. No driver allocation failure, OS OOM kill, or CPU fallback timing is recorded."
+Jetson accuracy,D1/EPE are functional checks on one frame with 92921 labels. They are separate from dataset accuracy and RTX 4090 timing.
+Kernel accuracy,Eager and CUDA Graph outputs match bitwise on both input orders for each successful Jetson model. FP16 differs from ONNX FP32.
+Inference budget,"IGEV-RT retains 8 updates / range 192, IGEV++ 32/768, and DiffuVolume 5 DDIM steps. Optimization effort varies by architecture."
+Hi3403,"Historical OM experiment on 24 KITTI training pairs, 18 overlapping Train128. These results are kept separate from Jetson and held-out accuracy."
